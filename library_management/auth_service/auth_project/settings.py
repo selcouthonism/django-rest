@@ -91,7 +91,10 @@ DATABASES = {
 }
 """
 
-ENV = os.environ.get('ENVIRONMENT', 'dev')
+ENV = os.environ['ENVIRONMENT']
+
+if ENV not in ('dev', 'prod'):
+    raise ValueError(f"Unsupported environment: {ENV}")
 
 if ENV == 'prod':
     # PostgreSQL for Production (Note: In a real setup, use environment variables for these settings)
@@ -105,6 +108,9 @@ if ENV == 'prod':
             "PASSWORD": os.getenv("POSTGRES_PASSWORD"),
             "HOST": os.getenv("POSTGRES_HOST"), # Matches the Docker Compose service name
             "PORT": os.getenv("POSTGRES_PORT"),
+            'OPTIONS': {
+                'options': '-c search_path=auth', # Set the schema to 'auth' for this service
+            },
         }
     }
 else:
