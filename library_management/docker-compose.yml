@@ -1,7 +1,8 @@
 # name: library_management
 
 include:
-  - ./auth_service/compose.yaml
+  - path: ./auth_service/compose.yaml
+    env_file: ./auth_service/.env
 
 services:
   textbook_rental_service:
