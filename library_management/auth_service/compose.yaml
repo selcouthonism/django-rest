@@ -48,13 +48,13 @@ services:
       sh -c "python manage.py migrate --fake-initial --noinput &&
              gunicorn auth_project.wsgi:application --bind 0.0.0.0:8000 --workers 3"       
     environment:
-      - ENVIRONMENT=${ENVIRONMENT}
-      - SECRET_KEY=${SECRET_KEY}
-      - POSTGRES_DB=${DB_NAME}
-      - POSTGRES_USER=${DB_USER}
-      - POSTGRES_PASSWORD=${DB_PASSWORD}
-      - POSTGRES_HOST=${DB_HOST}
-      - POSTGRES_PORT=${DB_PORT}
+      ENVIRONMENT: ${ENVIRONMENT:?ENVIRONMENT must be defined}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be defined}
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_HOST: ${DB_HOST}
+      POSTGRES_PORT: ${DB_PORT}
     networks:
       - auth_net
       - backend_app_net

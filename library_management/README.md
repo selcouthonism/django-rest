@@ -11,9 +11,14 @@ This repository contains a library management architecture designed for containe
 This section explains how to start the library management stack using Docker Compose. It includes the gateway, auth service, and database containers required for the end-to-end demo.
 
 ```
-docker-compose up --build -d
+docker compose up --build -d
 ```
 This command will pull the necessary images, build the Auth Service, start the database, apply migrations, launch Gunicorn, and spin up Nginx to act as your API Gateway and Auth Request proxy.
+
+Validate the config (make sure ENVIRONMENT is prod):
+```
+docker compose --env-file auth_service/.env config
+```
 
 ### End-to-End Testing (via cURL)
 We will test Nginx routing, the Authentication Service, and the Nginx auth_request interception.
@@ -21,7 +26,7 @@ We will test Nginx routing, the Authentication Service, and the Nginx auth_reque
 #### 1. Login to get the JWT
 Hit Nginx on port 80, which will proxy the request directly to the auth_service.
 ```
-curl -X POST http://localhost/api/v1/login \
+curl -X POST http://localhost/api/v1/auth/login \
      -H "Content-Type: application/json" \
      -d '{"username": "test_admin", "password": "securepassword123"}'
 ```
@@ -35,6 +40,8 @@ Expected Response:
   "refresh_token": "eyJ0eXAi...<jwt_string>..."
 }
 ```
+
+See # https://www.iana.org/assignments/jwt/jwt.xhtml#claims
 
 #### 2. Access the Downstream Service WITHOUT a Token
 Let's attempt to access the textbook_rental service without providing the token. Nginx should intercept this and consult the auth_service's verify endpoint.
@@ -57,7 +64,7 @@ Copy the access_token from Test 1 and pass it in the Authorization header.
 
 ##### Extract Token
 ```
-TOKEN=$(curl -s -X POST http://localhost/api/v1/login \
+TOKEN=$(curl -s -X POST http://localhost/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username": "test_admin", "password": "securepassword123"}' \
   | jq -r '.access_token')
@@ -118,7 +125,7 @@ See: https://auth0.com/blog/refresh-tokens-what-are-they-and-when-to-use-them/#W
 
 ##### Extract Refresh Token
 ```
-REFRESH_TOKEN=$(curl -s -X POST http://localhost/api/v1/login \
+REFRESH_TOKEN=$(curl -s -X POST http://localhost/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username": "test_admin", "password": "securepassword123"}' \
   | jq -r '.refresh_token')
@@ -126,10 +133,47 @@ REFRESH_TOKEN=$(curl -s -X POST http://localhost/api/v1/login \
 
 ##### Call refresh token api
 ```
-curl -i http://localhost/api/v1/refresh \
+curl -i http://localhost/api/v1/auth/refresh \
      -d "{\"refresh_token\":\"$REFRESH_TOKEN\"}"
 ```
 
+#### 4. Logout
+To log out, send the refresh token to the `/logout` endpoint. The auth service revokes that token so it cannot be used to obtain another access token.
+
+```
+curl -i -X POST http://localhost/api/v1/auth/logout \
+     -H "Content-Type: application/json" \
+     -d "{\"refresh_token\":\"$REFRESH_TOKEN\"}"
+```
+
+### Automated Test Script:
+#### 1. Make the script executable
+```
+chmod +x tests/e2e_auth_test.sh
+```
+
+#### 2.Start your Docker Compose services
+```
+docker compose up -d --build
+```
+
+Check that all services are running:
+```
+docker compose ps
+```
+
+#### 3. Run all tests with one command
+```
+./tests/e2e_auth_test.sh
+```
+
+You can also override the credentials:
+```
+TEST_USERNAME=test_admin \
+TEST_PASSWORD=securepassword123 \
+BASE_URL=http://localhost \
+./tests/e2e_auth_test.sh
+```
 
 ## Nginx
 
@@ -212,29 +256,31 @@ python seed_db.py
 
 ##### Testing Login API
 ```
-curl -i -X POST http://0.0.0.0:8000/api/v1/login \
+curl -i -X POST http://0.0.0.0:8000/api/v1/auth/login \
      -H "Content-Type: application/json" \
      -d '{"username": "test_admin", "password": "securepassword123"}'
 ```
 
 ##### Testing Verify API
+Extract Access Token:
 ```
-#Extract Access Token
-ACCESS_TOKEN=$(curl -s -X POST http://0.0.0.0:8000/api/v1/login \
+ACCESS_TOKEN=$(curl -s -X POST http://0.0.0.0:8000/api/v1/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username": "test_admin", "password": "securepassword123"}' \
   | jq -r '.access_token')
+```
 
-#Check token status
-curl -i http://0.0.0.0:8000/api/v1/verify \
+Check token status:
+```
+curl -i http://0.0.0.0:8000/api/v1/auth/verify \
      -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
 ##### Testing Refresh API
+Extract Both Access Token and Refresh Token:
 ```
-#Extract Both Access Token and Refresh Token
 read ACCESS_TOKEN REFRESH_TOKEN < <(
-  curl -s -X POST http://0.0.0.0:8000/api/v1/login \
+  curl -s -X POST http://0.0.0.0:8000/api/v1/auth/login \
     -H "Content-Type: application/json" \
     -d '{"username":"test_admin","password":"securepassword123"}' \
   | jq -r '[.access_token, .refresh_token] | @tsv'
@@ -242,9 +288,31 @@ read ACCESS_TOKEN REFRESH_TOKEN < <(
 
 echo "$ACCESS_TOKEN"
 echo "$REFRESH_TOKEN"
+```
 
-#Generate new token
-curl -i -X POST http://0.0.0.0:8000/api/v1/refresh \
+Generate new token:
+```
+curl -i -X POST http://0.0.0.0:8000/api/v1/auth/refresh \
+     -d "{\"refresh_token\":\"$REFRESH_TOKEN\"}"
+```
+
+##### Testing Logout API
+Login and Extract Both Access and Refresh Token:
+```
+read ACCESS_TOKEN REFRESH_TOKEN < <(
+  curl -s -X POST http://0.0.0.0:8000/api/v1/auth/login \
+    -H "Content-Type: application/json" \
+    -d '{"username":"test_admin","password":"securepassword123"}' \
+  | jq -r '[.access_token, .refresh_token] | @tsv'
+)
+
+echo "$ACCESS_TOKEN"
+echo "$REFRESH_TOKEN"
+```
+
+Logout:
+```
+curl -i -X POST http://0.0.0.0:8000/api/v1/auth/logout \
      -d "{\"refresh_token\":\"$REFRESH_TOKEN\"}"
 ```
 
@@ -259,10 +327,17 @@ gunicorn auth_project.wsgi:application --bind 0.0.0.0:8000 --workers 3
 ```
 
 ### Unit Testing
+Run all unit tests:
+```
+python -m unittest discover -s core/tests/application/use_cases -p "test_*.py" -v
+```
+
+Run unit tests one by one:
 ```
 python -m unittest core/tests/application/use_cases/test_login_use_case.py
 python -m unittest core/tests/application/use_cases/test_verify_token_use_case.py
 python -m unittest core/tests/application/use_cases/test_refresh_token_use_case.py
+python -m unittest core/tests/application/use_cases/test_logout_use_case.py
 ```
 
 This Demonstrates Architectural Excellence:
@@ -276,6 +351,23 @@ This Demonstrates Architectural Excellence:
 - **Refactoring Safety:** If you decide to swap PyJWT for an external authentication provider (like Auth0 or AWS Cognito) later, your LoginUseCase and these tests will not change. You only rewrite the adapter (JwtTokenService) in the infrastructure layer.
 
 ## Notes:
+### Create a virtual environment:
+```
+cd django-rest/library_management/auth_service
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+ENVIRONMENT=dev python manage.py check
+```
+
+```
+cd django-rest/library_management/auth_service
+/usr/local/bin/python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+ENVIRONMENT=dev python manage.py check
+```
+
 ### Verifying the dev sqlite migration state:
 ```
 python3 manage.py showmigrations && echo 'DB:' && ls -l db.sqlite3 && echo 'MIGRATIONS FILE:' && ls -l django_app/migrations
@@ -283,10 +375,42 @@ python3 manage.py showmigrations && echo 'DB:' && ls -l db.sqlite3 && echo 'MIGR
 
 ### Verify Database:
 ```
-docker compose exec db psql -U "db_auth_user" -d "${DB_NAME}" -c "SELECT * FROM auth."user" LIMIT 5;"
-
-docker exec postgres_db psql -U auth_db_user -d auth_db -c "SELECT * FROM auth."user" LIMIT 5;"
+docker exec auth_service python manage.py shell -c \
+  "from django.conf import settings; from django.db import connection; print(settings.ENV, connection.vendor)"
 ```
+
+#### Query database:
+See all the created tables:
+```
+docker exec postgres_db psql -U auth_db_user -d auth_db -c \
+"SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY table_schema, table_name;"
+```
+
+```
+docker compose exec db psql -U "db_auth_user" -d "${DB_NAME}" -c "SELECT * FROM auth."users" LIMIT 5;"
+
+docker exec postgres_db psql -U auth_db_user -d auth_db -c "SELECT * FROM auth.users LIMIT 5;"
+```
+
+```
+docker exec postgres_db psql -U auth_db_user -d auth_db -c "SELECT * FROM auth."refresh_token";"
+```
+
+### Force to recreate service
+```
+docker compose up -d --force-recreate auth_service
+```
+
+### 
+Note: shell environment overrides .env
+Docker Compose uses the following precedence when resolving interpolation variables:
+1. Environment variables exported in your shell.
+2. Variables supplied through --env-file.
+3. Default values, if defined.
+Therefore, if your terminal already has:
+`ENVIRONMENT=dev` that value takes precedence over: `ENVIRONMENT=prod` in your .env file.
+
+On macOS/Linux, execute: `unset ENVIRONMENT`
 
 ## .env file
 ```
