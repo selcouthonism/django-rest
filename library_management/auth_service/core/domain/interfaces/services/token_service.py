@@ -11,6 +11,11 @@ class ITokenService(ABC):
     def generate_opaque_refresh_token(self) -> str:
         """Generates a cryptographically secure random string"""
         pass
+
+    @abstractmethod
+    def hash_refresh_token(self, token: str) -> str:
+        """Hashes the refresh token using SHA-256."""
+        pass
         
     @abstractmethod
     def verify_access_token(self, token: str) -> dict:

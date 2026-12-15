@@ -3,101 +3,52 @@ from core.domain.interfaces.repositories.user_repository import IUserRepository
 from django_app.models import LoginCredentialModel, UserRoleModel
 
 class DjangoUserRepository(IUserRepository):
-    def get_by_username(self, username: str) -> LoginCredential:
-        try:
-            return self._get_login_credential(
-                    username=username
-            )
-        except LoginCredentialModel.DoesNotExist:
-            return None
+    def get_by_username(self, username: str) -> LoginCredential | None:
+        return self._get_login_credential(username=username)
         
-    def get_by_id(self, user_id: int) -> LoginCredential:
+    def get_by_id(self, user_id: int) -> LoginCredential | None:
+        return self._get_login_credential(user_id=user_id)
+
+
+    def _get_login_credential(self, 
+                              *, 
+                              username: str | None = None, 
+                              user_id: int | None = None
+    ) -> LoginCredential | None:
+
+        if (username is None) == (user_id is None):
+            raise ValueError("Provide exactly one of username or user_id")
+
         try:
-            return self._get_login_credential(
-                user_id=user_id
-            )
+            if username is not None:
+                db_user = LoginCredentialModel.objects.only(
+                    "user_id",
+                    "username",
+                    "password_hash"
+                ).get(username=username)
+
+            else:
+                db_user = LoginCredentialModel.objects.only(
+                    "user_id",
+                    "username",
+                    "password_hash"
+                ).get(user_id=user_id)
+
         except LoginCredentialModel.DoesNotExist:
             return None
 
-
-    def _get_login_credential(self, **filters) -> LoginCredential:
-        db_user = (
-            LoginCredentialModel.objects
-            .filter(**filters)
-            .only(
-                "user_id",
-                "username",
-                "password_hash"
-            )
-            .get()
-        )
-
+        # Retrieve roles associated with this user.
         roles = list(
             UserRoleModel.objects
             .filter(user_id=db_user.user_id)
-            .select_related("role")
+            .order_by("role__role_name")
             .values_list("role__role_name", flat=True)
         )
 
+        # Convert ORM model into a domain entity.
         return LoginCredential(
             user_id=db_user.user_id,
             username=db_user.username,
             password_hash=db_user.password_hash,
             roles=roles
         )
-    
-
-
-
-
-
-    
-    """
-    def get_by_username(self, username: str) -> LoginCredential:
-        try:
-            result = self._get_login_credential(username=username, is_active=True)
-            return self._to_entity(result) if result else None
-        
-        except LoginCredentialModel.DoesNotExist:
-            return None
-        
-    def get_by_id(self, user_id: int) -> LoginCredential:
-        try:
-            result = self._get_login_credential(user_id=user_id, is_active=True)
-            return self._to_entity(result) if result else None
-
-        except LoginCredentialModel.DoesNotExist:
-            return None
-        
-    def _get_login_credential(self, **filters):
-        # Single-query aggregation approach to fetch user credentials along with their active roles.
-        return (
-            LoginCredentialModel.objects
-            .filter(**filters)
-            .values(
-                "user_id",
-                "username",
-                "password_hash",
-                "is_active"
-            )
-            .annotate(
-                roles=ArrayAgg(
-                    "user__user_roles__role__role_name",
-                    filter=Q(user__user_roles__is_active=True),
-                    distinct=True
-                )
-            )
-            .order_by("user_id")
-            .first()
-        )
-        
-
-    def _to_entity(self, result: dict) -> LoginCredential:
-        return LoginCredential(
-            user_id=result["user_id"],
-            username=result["username"],
-            password_hash=result["password_hash"],
-            is_active=result["is_active"],
-            roles=result["roles"] or []
-        )
-    """

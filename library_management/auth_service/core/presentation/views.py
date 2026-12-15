@@ -88,7 +88,7 @@ def logout_api(request):
     refresh_token = data.get('refresh_token')
     
     if refresh_token:
-        use_case = LogoutUseCase(refresh_token_repo)
+        use_case = LogoutUseCase(refresh_token_repo, token_service)
         use_case.execute(refresh_token)
         
     return JsonResponse({"message": "Successfully logged out"}, status=200)

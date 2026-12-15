@@ -26,7 +26,8 @@ class LoginUseCase:
         # Generate access token and refresh token and save the refresh token to the database
         access_data = self.token_service.generate_access_token(user)
         refresh_token_str = self.token_service.generate_opaque_refresh_token()
-        new_rt_entity = RefreshToken.create(user.user_id, refresh_token_str)
+        refresh_token_hash = self.token_service.hash_refresh_token(refresh_token_str)
+        new_rt_entity = RefreshToken.create(user.user_id, refresh_token_hash)
         self.refresh_token_repo.save(new_rt_entity)
 
         access_data["refresh_token"] = refresh_token_str

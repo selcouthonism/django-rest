@@ -1,5 +1,5 @@
 import secrets
-
+import hashlib
 import jwt
 import datetime
 from django.conf import settings
@@ -31,6 +31,10 @@ class JwtTokenService(ITokenService):
     def generate_opaque_refresh_token(self) -> str:
         # Auth0 standard: Secure, opaque, random string
         return secrets.token_urlsafe(64)
+
+    def hash_refresh_token(self, token: str) -> str:
+        """Hashes the refresh token using SHA-256."""
+        return hashlib.sha256(token.encode('utf-8')).hexdigest()
     
     def verify_access_token(self, token: str) -> dict:
         return jwt.decode(token, settings.SECRET_KEY, algorithms=['HS256'])

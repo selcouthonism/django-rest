@@ -31,8 +31,7 @@ def seed():
         username="test_admin",
         defaults={
             'user': user,
-            'password_hash': make_password(password="securepassword123", salt="salt_0"),
-            'salt': "salt_0",
+            'password_hash': make_password(password="securepassword123", salt="salt_0")
         }
     )
     print(f"Login credential for 'test_admin' {'created' if created else 'already exists'}." )

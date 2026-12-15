@@ -2,6 +2,7 @@ import os
 import unittest
 import datetime
 from unittest.mock import MagicMock, patch
+from contextlib import nullcontext
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "auth_project.settings")
 
@@ -17,6 +18,12 @@ class TestRefreshTokenUseCase(unittest.TestCase):
     """It orchestrates multiple dependencies (decoding tokens, checking database state, 
     generating new tokens) while remaining entirely decoupled from the actual frameworks doing the heavy lifting."""
     def setUp(self):
+        self.atomic_patcher = patch(
+            "core.application.use_cases.refresh_token_use_case.transaction.atomic",
+            side_effect=lambda: nullcontext()
+        )
+        self.atomic_patcher.start()
+    
         # 1. Mock the specific interface contracts needed for this use case
         self.mock_user_repo = MagicMock()
         self.mock_refresh_token_repo = MagicMock()
@@ -44,6 +51,9 @@ class TestRefreshTokenUseCase(unittest.TestCase):
             "expires_in": 900,
             "refresh_token": "new.refresh.token"
         }
+
+    def tearDown(self):
+        self.atomic_patcher.stop()
 
     def make_refresh_token(self, *, revoked=False, expired=False):
         expires_at = datetime.datetime.now(datetime.timezone.utc)
@@ -76,6 +86,7 @@ class TestRefreshTokenUseCase(unittest.TestCase):
         self.mock_user_repo.get_by_id.return_value = self.valid_user
         self.mock_refresh_token_repo.get_by_token_for_update.return_value = old_refresh_token
         self.mock_token_service.generate_opaque_refresh_token.return_value = "new.refresh.token"
+        self.mock_token_service.hash_refresh_token.return_value = "hashed.new.refresh.token"
         self.mock_token_service.generate_access_token.return_value = {
             "access_token": "new.access.token",
             "token_type": "Bearer",
@@ -90,10 +101,13 @@ class TestRefreshTokenUseCase(unittest.TestCase):
         self.mock_refresh_token_repo.get_by_token_for_update.assert_called_once_with(valid_refresh_token)
         self.mock_user_repo.get_by_id.assert_called_once_with(1)
         self.mock_token_service.generate_opaque_refresh_token.assert_called_once()
+        self.mock_token_service.hash_refresh_token.assert_called_once_with("new.refresh.token")
+        mock_create.assert_called_once_with(1, "hashed.new.refresh.token")
         self.mock_token_service.generate_access_token.assert_called_once_with(self.valid_user)
         self.assertEqual(self.mock_refresh_token_repo.save.call_count, 2)
         self.assertIsNotNone(old_refresh_token.revoked_at)
         self.assertIsNotNone(old_refresh_token.replaced_by_token)
+        self.assertEqual(old_refresh_token.replaced_by_token, new_refresh_token.id)
 
     # ----- Business Rule Failures -----
     # Ensure the application fails gracefully and securely without needing to trigger actual HTTP 401s or 500s.
@@ -126,7 +140,7 @@ class TestRefreshTokenUseCase(unittest.TestCase):
         self.mock_refresh_token_repo.get_by_token_for_update.return_value = expired_refresh_token
 
         # Act & Assert
-        with self.assertRaisesRegex(AuthenticationError, "Invalid refresh token"):
+        with self.assertRaisesRegex(AuthenticationError, "Refresh token expired"):
             self.use_case.execute(expired_refresh_token.token)
 
         self.mock_user_repo.get_by_id.assert_not_called()
@@ -158,3 +172,57 @@ class TestRefreshTokenUseCase(unittest.TestCase):
         self.mock_refresh_token_repo.revoke_all_for_user.assert_called_once_with(1)
         self.mock_user_repo.get_by_id.assert_not_called()
         self.mock_token_service.generate_opaque_refresh_token.assert_not_called()
+
+    def test_refresh_fails_when_token_contains_only_whitespace(self):
+        with self.assertRaisesRegex(
+            AuthenticationError,
+            "Refresh token is required"
+        ):
+            self.use_case.execute("   ")
+
+        self.mock_refresh_token_repo.get_by_token_for_update.assert_not_called()
+
+    def test_refresh_fails_when_saving_new_token_fails(self):
+
+        old_token = self.make_refresh_token()
+
+        self.mock_refresh_token_repo.get_by_token_for_update.return_value = old_token
+
+        self.mock_user_repo.get_by_id.return_value = self.valid_user
+
+        self.mock_token_service.generate_opaque_refresh_token.return_value = (
+            "new.refresh.token"
+        )
+
+        self.mock_refresh_token_repo.save.side_effect = RuntimeError(
+            "Database error"
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "Database error"):
+            self.use_case.execute("valid.refresh.token")
+
+        self.mock_refresh_token_repo.save.assert_called_once()
+    
+    
+    def test_refresh_fails_when_access_token_generation_fails(self):
+
+        old_token = self.make_refresh_token()
+
+        self.mock_refresh_token_repo.get_by_token_for_update.return_value = old_token
+        self.mock_user_repo.get_by_id.return_value = self.valid_user
+
+        self.mock_token_service.generate_opaque_refresh_token.return_value = (
+            "new.refresh.token"
+        )
+
+        self.mock_token_service.generate_access_token.side_effect = RuntimeError(
+            "Access token generation failed"
+        )
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Access token generation failed"
+        ):
+            self.use_case.execute("valid.refresh.token")
+
+        self.assertEqual(self.mock_refresh_token_repo.save.call_count, 2)
